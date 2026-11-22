@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import config, dat1, engine, gog, wine
+from . import config, dat1, engine, gog, nexus, wine
 from .files import which
 from .github import Asset, download, find_asset, find_repo_file, version_tuple
 from .mods import Mod, apply_steps, load_manifest
@@ -38,10 +38,30 @@ PROFILES = {
 LAUNCHER_APP = "Fallout 2 (Wine).app"
 
 
-def resolve(m: Mod) -> Asset:
+def resolve(m: Mod, optional: set[str] | None = None) -> list[Asset]:
+    """The archive(s) a mod installs from. Nexus mods can have several files; optional
+    ones are included only if named in `optional` ("<mod>:<key>") or "<mod>:*"."""
+    if m.from_nexus:
+        src = m.source
+        files = nexus.mod_files(src["game"], src["mod_id"])
+        out = []
+        for f in src["files"]:
+            if f.get("optional") and not (optional and ({f"{m.id}:{f['key']}", f"{m.id}:*"} & optional)):
+                continue
+            spec = nexus.FileSpec(f["name"], tuple(f.get("categories", nexus.FileSpec.categories)), f["key"])
+            out.append(nexus.resolve(src["game"], src["mod_id"], spec, files))
+        return out
     if m.source:
-        return find_repo_file(m.repo, m.source["path"], m.source.get("tag_pattern", ".*"))
-    return find_asset(m.repo, m.asset)
+        return [find_repo_file(m.repo, m.source["path"], m.source.get("tag_pattern", ".*"))]
+    return [find_asset(m.repo, m.asset)]
+
+
+def fetch(asset: Asset, cache: Path) -> Path:
+    return nexus.download(asset, cache) if asset.source == "nexus" else download(asset, cache)
+
+
+def archives_for(assets: list[Asset], paths: list[Path]) -> dict[str, Path]:
+    return {(a.meta or {}).get("key", "") or a.name: p for a, p in zip(assets, paths)}
 
 
 @dataclass
@@ -50,7 +70,7 @@ class Plan:
     dest: Path
     cache: Path
     engine_asset: Asset | None        # fallout2-ce DMG (ce profiles only)
-    mods: list[tuple[Mod, Asset]]
+    mods: list[tuple[Mod, list[Asset]]]
     installer: Path | None
     game_dir: Path | None
     screen: engine.ScreenSettings
@@ -65,6 +85,25 @@ class Plan:
 
 
 def choose_mods(manifest: dict, profile: Profile, requested: list[str] | None, all_mods: bool) -> list[Mod]:
+    """Pick mods for a profile, then add whatever they require, in catalog order."""
+    chosen = _pick(manifest, profile, requested, all_mods)
+    catalog: dict[str, Mod] = {m.id: m for m in manifest["mods"]}
+    wanted = {m.id for m in chosen}
+    todo = list(chosen)
+    while todo:
+        m = todo.pop()
+        for dep in m.requires:
+            d = catalog.get(dep)
+            if d is None or profile.id not in d.profiles:
+                raise InstallError(f"{m.name} requires '{dep}', which isn't available for {profile.id}")
+            if dep not in wanted:
+                info(f"{m.name} requires {d.name}; adding it")
+                wanted.add(dep)
+                todo.append(d)
+    return [m for m in manifest["mods"] if m.id in wanted]
+
+
+def _pick(manifest: dict, profile: Profile, requested: list[str] | None, all_mods: bool) -> list[Mod]:
     catalog: dict[str, Mod] = {m.id: m for m in manifest["mods"]}
     chosen = [catalog[i] for i in profile.required_mods]
     optional = [m for m in manifest["mods"] if m.id not in profile.required_mods and profile.id in m.profiles]
@@ -88,12 +127,14 @@ def choose_mods(manifest: dict, profile: Profile, requested: list[str] | None, a
         if not m.ok_for(profile.engine):
             continue
         partial = m.compat(profile.engine) == "partial"
+        if all_mods and m.from_nexus:
+            continue  # needs a Nexus account and can be large: only when asked for by name
         if all_mods:
             if partial:
                 warn(f"{m.name} only partly works here: {m.notes}")
             chosen.append(m)
         elif interactive():
-            tag = " (partial support)" if partial else ""
+            tag = (" (partial support)" if partial else "") + (" [Nexus Mods]" if m.from_nexus else "")
             print(f"\n{m.name}{tag}\n  {m.notes}")
             if confirm(f"Install {m.name}?", default=False):
                 chosen.append(m)
@@ -154,13 +195,19 @@ def make_plan(args, cfg: dict) -> Plan:
         info(f"{e['name']}: {engine_asset.name} ({engine_asset.tag}, built {engine_asset.published[:10]})")
 
     mods = choose_mods(manifest, profile, args.mods, args.all_mods)
+    if any(m.from_nexus for m in mods):
+        nexus.require_key()
+    optional = set(getattr(args, "nexus_optional", None) or [])
     resolved = []
     for m in mods:
-        a = resolve(m)
+        assets = resolve(m, optional)
+        a = assets[0]
         if m.min_version and version_tuple(a.tag) < version_tuple(m.min_version):
             raise InstallError(f"{m.name} {a.tag} is older than the CE-compatible minimum {m.min_version}")
-        info(f"{m.name}: {a.name} ({a.tag}, {human_size(a.size)})")
-        resolved.append((m, a))
+        for a in assets:
+            label = f" [{a.meta['display']}]" if a.source == "nexus" else ""
+            info(f"{m.name}{label}: {a.name} ({a.tag}, {human_size(a.size)})")
+        resolved.append((m, assets))
 
     screen = engine.ScreenSettings.parse(
         args.resolution or str(cfg["resolution"]),
@@ -179,7 +226,7 @@ def preflight(plan: Plan) -> None:
     if missing:
         raise InstallError("Missing required tools: " + ", ".join(missing))
 
-    downloads = sum(a.size for _, a in plan.mods) + (plan.engine_asset.size if plan.engine_asset else 0)
+    downloads = sum(a.size for _, assets in plan.mods for a in assets) + (plan.engine_asset.size if plan.engine_asset else 0)
     # Cached archives + the extracted game (~600 MB base + roughly the archive sizes again),
     # plus a temporary Fallout 1 unpack when installing from its installer.
     need = downloads * 2 + 700 * 1024**2 + (700 * 1024**2 if plan.f1_installer else 0)
@@ -209,10 +256,10 @@ def install(plan: Plan) -> Path:
 
     step("Downloading")
     engine_file = download(plan.engine_asset, plan.cache) if plan.engine_asset else None
-    archives = [(m, a, download(a, plan.cache)) for m, a in plan.mods]
-    for m, _, path in archives:
+    archives = [(m, assets, archives_for(assets, [fetch(a, plan.cache) for a in assets])) for m, assets in plan.mods]
+    for m, _, paths in archives:
         if m.id == "fo1in2":
-            check_fo1in2_extras(path, plan.fo1in2_extras)
+            check_fo1in2_extras(next(iter(paths.values())), plan.fo1in2_extras)
 
     staging = plan.dest.with_name(f".{plan.dest.name}.staging")
     staged_game = staging / plan.profile.game_subdir
@@ -235,15 +282,16 @@ def install(plan: Plan) -> Path:
             else:
                 ctx["f1_master_dat"] = plan.f1_master_dat
 
-        for m, a, path in archives:
-            step(f"Installing {m.name} {a.tag}")
-            apply_steps(m, path, staging, ctx)
+        for m, assets, paths in archives:
+            step(f"Installing {m.name} {assets[0].tag}")
+            apply_steps(m, paths, staging, ctx)
 
         staged_game.mkdir(parents=True, exist_ok=True)
         state = {
             "profile": plan.profile.id,
             "installed_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-            "mods": {m.id: {"tag": a.tag, "asset": a.name} for m, a in plan.mods},
+            "mods": {m.id: {"tag": assets[0].tag, "asset": assets[0].name,
+                            "files": [a.name for a in assets]} for m, assets in plan.mods},
         }
         if plan.profile.engine == "ce":
             step("Installing fallout2-ce")
@@ -321,7 +369,10 @@ def _check_mods(manifest: dict, state: dict) -> None:
         m = catalog.get(mid)
         if not m or not m.downloadable:
             continue
-        latest = resolve(m)
+        if m.from_nexus and not nexus.api_key():
+            info(f"{m.name}: skipped (no Nexus API key)")
+            continue
+        latest = resolve(m)[0]
         if version_tuple(latest.tag) > version_tuple(info_["tag"]):
             warn(f"{m.name}: {latest.tag} is available (installed {info_['tag']}). "
                  "Mod updates need a reinstall: `f2install install --force ...` (saves are carried over).")

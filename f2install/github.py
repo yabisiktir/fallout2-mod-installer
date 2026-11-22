@@ -29,6 +29,8 @@ class Asset:
     sha256: str | None  # from GitHub's asset digest, when the release has one
     published: str
     git_sha1: str | None = None  # git blob id, for files fetched from a repo instead of a release
+    source: str = "github"       # "github" | "nexus"
+    meta: dict | None = None     # source-specific ids (nexus: game, mod_id, file_id)
 
 
 def _request(url: str, accept: str = "application/vnd.github+json", **headers) -> urllib.request.Request:

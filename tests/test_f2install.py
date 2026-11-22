@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
+import os
+import re
 import shutil
 import subprocess
 import sys
@@ -15,7 +18,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from f2install import config, dat1, engine, files, github, installer, mods, wine  # noqa: E402
+from f2install import config, dat1, engine, files, github, installer, mods, nexus, wine  # noqa: E402
 from f2install.cfgfile import CfgFile  # noqa: E402
 from f2install.files import extract_zip, lowercase_tree  # noqa: E402
 from f2install.ui import InstallError  # noqa: E402
@@ -423,6 +426,214 @@ class SfallModStepsTest(unittest.TestCase):
                          ["rpu", "fo2tweaks", "music-lossless", "inventory-filter"])
         with self.assertRaises(InstallError):
             installer.choose_mods(m, installer.PROFILES["ce-rp"], ["inventory-filter"], False)
+
+
+# ----------------------------------------------------------------------------- Nexus Mods
+
+
+class FakeNexus:
+    """Stands in for the Nexus API: files are served from local file:// URLs."""
+
+    def __init__(self, t: Path, premium: bool):
+        self.t, self.premium, self.calls = t, premium, []
+        self.blobs: dict[int, Path] = {}   # file_id -> file
+
+    def add(self, file_id: int, name: str, data: bytes) -> Path:
+        p = self.t / "cdn" / name
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(data)
+        self.blobs[file_id] = p
+        return p
+
+    def __call__(self, path: str, key=None):
+        self.calls.append(path)
+        if path == "/users/validate.json":
+            return {"name": "tester", "is_premium": self.premium}
+        if path.endswith("/files.json"):
+            return {"files": [
+                {"file_id": 724, "name": "VOCK Fallout 2", "category_name": "MAIN", "version": "1.15",
+                 "file_name": "VOCK Fallout 2-176-1-15.zip", "size_kb": 1, "uploaded_timestamp": 200},
+                {"file_id": 600, "name": "VOCK Fallout 2", "category_name": "OLD_VERSION", "version": "1.14",
+                 "file_name": "old.zip", "size_kb": 1, "uploaded_timestamp": 100},
+                {"file_id": 725, "name": "VOCK Fo2 Floats", "category_name": "OPTIONAL", "version": "1.15",
+                 "file_name": "floats.zip", "size_kb": 1, "uploaded_timestamp": 200},
+            ]}
+        m = re.search(r"/files/(\d+)/download_link\.json(\?.*)?$", path)
+        if m:
+            if not self.premium and not m.group(2):
+                raise InstallError("Nexus requires Premium for direct download links")
+            return [{"name": "CDN", "short_name": "cdn", "URI": self.blobs[int(m.group(1))].as_uri()}]
+        m = re.search(r"/md5_search/([0-9a-f]+)\.json$", path)
+        if m:
+            for fid, p in self.blobs.items():
+                if hashlib.md5(p.read_bytes()).hexdigest() == m.group(1):
+                    return [{"mod": {"mod_id": 176, "name": "VOCK"}, "file_details": {"file_id": fid, "name": "x"}}]
+            raise InstallError("Nexus: not found (md5)")
+        raise AssertionError(f"unexpected API call {path}")
+
+
+class NexusTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.t = Path(self.tmp.name).resolve()
+        nexus._premium = None
+        self.queue = mock.patch.object(nexus, "QUEUE_DIR", self.t / "queue")
+        self.queue.start()
+
+    def tearDown(self):
+        self.queue.stop()
+        self.tmp.cleanup()
+        nexus._premium = None
+
+    def asset(self, api, name="^VOCK Fallout 2$", key="main"):
+        with mock.patch.object(nexus, "_get", api):
+            return nexus.resolve("fallout2", 176, nexus.FileSpec(name, ("MAIN", "OPTIONAL"), key))
+
+    def test_resolve_picks_current_file(self):
+        a = self.asset(FakeNexus(self.t, True))
+        self.assertEqual((a.meta["file_id"], a.tag, a.source), (724, "1.15", "nexus"))
+        with self.assertRaisesRegex(InstallError, "no current file"):
+            self.asset(FakeNexus(self.t, True), "^Nope$")
+
+    def test_nxm_parse_queue_and_expiry(self):
+        d = nexus.parse_nxm("nxm://fallout2/mods/176/files/724?key=abc&expires=9999999999&user_id=1")
+        self.assertEqual((d["game"], d["mod_id"], d["file_id"], d["key"]), ("fallout2", 176, 724, "abc"))
+        nexus.queue_nxm("nxm://fallout2/mods/176/files/724?key=abc&expires=9999999999&user_id=1")
+        self.assertEqual(nexus._queued({"game": "fallout2", "mod_id": 176, "file_id": 724})["key"], "abc")
+        nexus.queue_nxm("nxm://fallout2/mods/176/files/725?key=old&expires=1&user_id=1")
+        self.assertIsNone(nexus._queued({"game": "fallout2", "mod_id": 176, "file_id": 725}))
+        with self.assertRaises(InstallError):
+            nexus.parse_nxm("https://example.com/")
+
+    def test_premium_download_is_verified_and_cached(self):
+        api = FakeNexus(self.t, premium=True)
+        api.add(724, "vock.zip", b"vock-data")
+        a = self.asset(api)
+        with mock.patch.object(nexus, "_get", api):
+            p = nexus.download(a, self.t / "cache")
+            self.assertEqual(p.read_bytes(), b"vock-data")
+            n = len(api.calls)
+            self.assertEqual(nexus.download(a, self.t / "cache"), p)  # cached: no more API calls
+            self.assertEqual(len(api.calls), n)
+
+    def test_md5_mismatch_is_rejected(self):
+        api = FakeNexus(self.t, premium=True)
+        api.add(724, "vock.zip", b"vock-data")
+        a = self.asset(api)
+        real = api.__call__
+        def tampered(path, key=None):
+            if "/md5_search/" in path:
+                raise InstallError("Nexus: not found (md5)")
+            return real(path, key)
+        with mock.patch.object(nexus, "_get", tampered):
+            with self.assertRaisesRegex(InstallError, "md5 mismatch"):
+                nexus.download(a, self.t / "cache")
+        self.assertFalse(any((self.t / "cache").rglob("*.zip*")))
+
+    def test_free_account_uses_clicked_nxm_link(self):
+        api = FakeNexus(self.t, premium=False)
+        api.add(724, "vock.zip", b"vock-data")
+        a = self.asset(api)
+        opened = []
+
+        def fake_run(cmd, *a_, **k):
+            opened.append(cmd)
+            # the "click": the browser hands the nxm link to the handler app
+            nexus.queue_nxm("nxm://fallout2/mods/176/files/724?key=k1&expires=9999999999&user_id=1")
+            return subprocess.CompletedProcess(cmd, 0)
+
+        with mock.patch.object(nexus, "_get", api), mock.patch.object(nexus, "handler_installed", return_value=True), \
+             mock.patch.object(nexus, "interactive", return_value=True), \
+             mock.patch.object(nexus.subprocess, "run", fake_run), mock.patch.object(nexus.time, "sleep"):
+            p = nexus.download(a, self.t / "cache")
+        self.assertEqual(p.read_bytes(), b"vock-data")
+        self.assertIn("nmm=1", opened[0][1])
+        self.assertTrue(any("key=k1&expires=9999999999" in c for c in api.calls))
+        self.assertIsNone(nexus._queued(a.meta))  # one-time key consumed
+
+    def test_free_account_without_handler_explains(self):
+        api = FakeNexus(self.t, premium=False)
+        a = self.asset(api)
+        with mock.patch.object(nexus, "_get", api), mock.patch.object(nexus, "handler_installed", return_value=False):
+            with self.assertRaisesRegex(InstallError, "nexus handler"):
+                nexus.download(a, self.t / "cache")
+
+    def test_import_identifies_by_md5(self):
+        api = FakeNexus(self.t, premium=False)
+        src = api.add(725, "my download.zip", b"floats")
+        with mock.patch.object(nexus, "_get", api):
+            [p] = nexus.import_file(src, self.t / "cache")
+            a = self.asset(api, "^VOCK Fo2 Floats$", "floats")
+            self.assertEqual(nexus.download(a, self.t / "cache"), p)  # found despite a different name
+            other = self.t / "random.zip"
+            other.write_bytes(b"unknown")
+            with self.assertRaisesRegex(InstallError, "doesn't know"):
+                nexus.import_file(other, self.t / "cache")
+
+    def test_require_key_message(self):
+        with mock.patch.dict(os.environ, {}, clear=False), mock.patch.object(nexus, "api_key", return_value=None):
+            with self.assertRaisesRegex(InstallError, "settings/api-keys"):
+                nexus.require_key()
+
+    def test_handler_app_claims_nxm(self):
+        if not shutil.which("osacompile"):
+            self.skipTest("needs osacompile")
+        app = nexus.build_handler_app(self.t / "h.app", python="/usr/bin/python3", package_parent=self.t)
+        plist = subprocess.run(["plutil", "-convert", "json", "-o", "-", str(app / "Contents/Info.plist")],
+                               capture_output=True, text=True).stdout
+        info = json.loads(plist)
+        self.assertEqual(info["CFBundleURLTypes"][0]["CFBundleURLSchemes"], ["nxm"])
+        self.assertEqual(info["CFBundleIdentifier"], nexus.HANDLER_ID)
+        src = subprocess.run(["osadecompile", str(app)], capture_output=True, text=True).stdout
+        self.assertIn("-m f2install nexus nxm", src)
+
+
+class NexusCatalogTest(unittest.TestCase):
+    def test_requires_pulls_in_dependencies_in_order(self):
+        m = mods.load_manifest()
+        ids = [x.id for x in installer.choose_mods(m, installer.PROFILES["wine-rp"], ["vock"], False)]
+        self.assertEqual(ids, ["rpu", "talking-heads", "that", "talking-heads-that-rpu-patch", "vock"])
+
+    def test_all_mods_skips_nexus(self):
+        m = mods.load_manifest()
+        ids = [x.id for x in installer.choose_mods(m, installer.PROFILES["ce-rp"], None, True)]
+        self.assertNotIn("vock", ids)
+        self.assertNotIn("talking-heads", ids)
+
+    def test_install_dats_any_layout_and_optional_steps(self):
+        with tempfile.TemporaryDirectory() as t:
+            t = Path(t)
+            g = make_vanilla(t / "game")
+            extract_zip(make_rpu_zip(t / "rpu.zip"), g)
+            mods.rpu_postinstall(g)
+            main = t / "main.zip"
+            with zipfile.ZipFile(main, "w") as z:
+                z.writestr("VOCK 1.15/mods/vock-fo2.dat", "v")   # nested
+                z.writestr("readme.txt", "r")
+            ini = t / "ini.zip"
+            with zipfile.ZipFile(ini, "w") as z:
+                z.writestr("vock-fo2.ini", "[Additions]\r\n")      # at root
+            vock = {x.id: x for x in mods.load_manifest()["mods"]}["vock"]
+            mods.apply_steps(vock, {"main": main, "ini": ini}, g, {"profile": "wine-rp"})  # floats/pipboy not chosen
+            self.assertTrue((g / "mods" / "vock-fo2.dat").exists())
+            self.assertTrue((g / "mods" / "vock-fo2.ini").exists())
+            self.assertFalse((g / "readme.txt").exists())
+            order = (g / "mods" / "mods_order.txt").read_text().split()
+            self.assertEqual(order[-1], "vock-fo2.dat")
+            self.assertNotIn("vock-fo2.ini", order)
+
+    def test_plan_needs_key_for_nexus_mods(self):
+        with tempfile.TemporaryDirectory() as t:
+            t = Path(t)
+            vanilla = make_vanilla(t / "v")
+            args = argparse.Namespace(profile="ce-rp", root=str(t / "games"), gog_installer=None, game_dir=str(vanilla),
+                                      force=False, mods=["vock"], all_mods=False, resolution="1710x1107", scale=2,
+                                      windowed=2)
+            fake_ce = github.Asset("r", "continious", "ce.dmg", "", 1, None, "2026-11-20")
+            with mock.patch.object(installer, "find_asset", return_value=fake_ce), \
+                 mock.patch.object(nexus, "api_key", return_value=None):
+                with self.assertRaisesRegex(InstallError, "API key"):
+                    installer.make_plan(args, dict(config.DEFAULTS))
 
 
 def make_fake_dmg(path: Path, app_name: str) -> None:

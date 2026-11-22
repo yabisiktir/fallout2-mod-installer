@@ -24,10 +24,18 @@ class Mod:
     notes: str = ""
     wine: str = "full"            # compatibility with the original engine + sfall under Wine
     asset: str | None = None      # release-asset regex
-    source: dict | None = None    # or a file committed in the repo: {"path": "...{tag}...", "tag_pattern": "..."}
+    # Instead of `asset`: a file committed in the repo {"path": "...{tag}...", "tag_pattern": "..."},
+    # or Nexus Mods {"type": "nexus", "game": "fallout2", "mod_id": 176, "page": url,
+    #                 "files": [{"key": "main", "name": "^VOCK Fallout 2$"}, ...]}
+    source: dict | None = None
+    requires: list[str] = field(default_factory=list)  # other catalog mods this one needs
     min_version: str | None = None
     profiles: list[str] = field(default_factory=lambda: ["ce-rp"])
     steps: list[dict] = field(default_factory=list)
+
+    @property
+    def from_nexus(self) -> bool:
+        return bool(self.source and self.source.get("type") == "nexus")
 
     @property
     def downloadable(self) -> bool:
@@ -54,18 +62,35 @@ def load_manifest(path: Path | None = None) -> dict:
 # --------------------------------------------------------------------------- steps
 
 
-def apply_steps(mod: Mod, archive: Path, game: Path, ctx: dict | None = None) -> None:
-    """Run a mod's manifest steps. `ctx` carries profile inputs (profile id, Fallout 1's master.dat).
+def apply_steps(mod: Mod, archives: Path | dict[str, Path], game: Path, ctx: dict | None = None) -> None:
+    """Run a mod's manifest steps. `archives` maps file keys to downloaded archives (a mod
+    can have several, e.g. a main file plus optional ones); steps pick one with "from".
+    `ctx` carries profile inputs (profile id, Fallout 1's master.dat).
 
     A step with "profiles": [...] only runs for those profiles.
     """
+    if isinstance(archives, Path):
+        archives = {"": archives}
     ctx = ctx or {}
     for s in mod.steps:
         if "profiles" in s and ctx.get("profile") not in s["profiles"]:
             continue
         op = s["op"]
+        key = s.get("from")
+        if key is None:
+            if len(archives) > 1 and op == "extract":
+                raise InstallError(f"{mod.id}: extract step needs \"from\" (one of {', '.join(archives)})")
+            archive = next(iter(archives.values()), None)
+        elif key in archives:
+            archive = archives[key]
+        elif s.get("optional"):
+            continue  # an optional file that wasn't selected
+        else:
+            raise InstallError(f"{mod.id}: step refers to unknown file '{key}'")
         if op == "extract":
             extract_archive(archive, game / s.get("to", "."), include=s.get("include"), exclude=s.get("exclude"))
+        elif op == "install_dats":
+            install_dats(archive, game, s.get("order", True))
         elif op == "ini_set":
             ini_set(game, s["file"], s["section"], s["key"], s["value"])
         elif op == "rpu_postinstall":
@@ -78,6 +103,34 @@ def apply_steps(mod: Mod, archive: Path, game: Path, ctx: dict | None = None) ->
             fo1in2_postinstall(game / s.get("dir", "Fallout1in2"), ctx.get("f1_master_dat"), ctx.get("fo1in2_extras", []))
         else:
             raise InstallError(f"{mod.id}: unknown step '{op}' in manifest")
+
+
+def install_dats(archive: Path, game: Path, add_to_order: bool = True) -> list[str]:
+    """Put every .dat (and .ini) in the archive into mods/, wherever it sits inside the
+    archive, and append the .dat names to mods/mods_order.txt in archive order.
+
+    Many Nexus mods are "drop the .dat into mods": some archives hold it at the root,
+    others under mods/ or a version folder, so the layout isn't trusted.
+    """
+    import tempfile
+    mods_dir = game / "mods"
+    mods_dir.mkdir(exist_ok=True)
+    names, placed = [], []
+    with tempfile.TemporaryDirectory(prefix="f2install-dats-", dir=game) as tmp:
+        written = extract_archive(archive, Path(tmp), include=["*.dat", "*.ini"])
+        for f in written:
+            if f.is_file():
+                shutil.move(str(f), str(mods_dir / f.name))
+                placed.append(f.name)
+                if f.suffix.lower() == ".dat":
+                    names.append(f.name)
+    if not placed:
+        raise InstallError(f"{archive.name} contains no .dat or .ini files")
+    if add_to_order:
+        for n in names:
+            mods_order_add(game, n)
+    info(f"installed {', '.join(placed)} into mods/")
+    return names
 
 
 def ini_set(game: Path, file: str, section: str, key: str, value: str | int) -> None:

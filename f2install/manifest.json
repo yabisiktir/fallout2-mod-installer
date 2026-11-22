@@ -70,6 +70,74 @@
       ]
     },
     {
+      "id": "talking-heads",
+      "name": "Talking Heads (RPU addon)",
+      "kind": "visual",
+      "repo": "nexus:fallout2/45",
+      "requires": ["rpu"],
+      "source": {"type": "nexus", "game": "fallout2", "mod_id": 45,
+                 "files": [{"key": "main", "name": "^RPU - Talking Heads Addon$", "categories": ["MAIN"]}]},
+      "ce": "full",
+      "profiles": ["ce-rp", "wine-rp"],
+      "notes": "160+ animated portraits (talking heads) for NPCs, by Goat_Boy. For RPU only. Nexus Mods download (API key needed). CE lists Talking Heads as supported.",
+      "steps": [
+        {"op": "install_dats", "from": "main"}
+      ]
+    },
+    {
+      "id": "that",
+      "name": "Talking Heads Actually Talk (THAT)",
+      "kind": "audio",
+      "repo": "nexus:fallout2/67",
+      "requires": ["rpu", "talking-heads"],
+      "source": {"type": "nexus", "game": "fallout2", "mod_id": 67,
+                 "files": [{"key": "main", "name": "^THAT Main File", "categories": ["MAIN"]}]},
+      "ce": "partial",
+      "profiles": ["ce-rp", "wine-rp"],
+      "notes": "First voice acting for the talking heads, by Black_Electric (alpha, last updated 2023). Not named in CE's compatibility list, though V.O.C.K., which builds on it, is.",
+      "steps": [
+        {"op": "install_dats", "from": "main"}
+      ]
+    },
+    {
+      "id": "talking-heads-that-rpu-patch",
+      "name": "Talking Heads + THAT patch for RPU 2.4.34",
+      "kind": "core",
+      "repo": "nexus:fallout2/45",
+      "requires": ["talking-heads", "that"],
+      "source": {"type": "nexus", "game": "fallout2", "mod_id": 45,
+                 "files": [{"key": "patch", "name": "^RPU 2\\.4\\.34 Patch$", "categories": ["MAIN"]}]},
+      "ce": "full",
+      "profiles": ["ce-rp", "wine-rp"],
+      "notes": "Talking Heads' patch for RPU 2.4.34's updated maps; its page says THAT is required.",
+      "steps": [
+        {"op": "install_dats", "from": "patch"}
+      ]
+    },
+    {
+      "id": "vock",
+      "name": "V.O.C.K. (voice acting)",
+      "kind": "audio",
+      "repo": "nexus:fallout2/176",
+      "requires": ["rpu", "talking-heads", "that", "talking-heads-that-rpu-patch"],
+      "source": {"type": "nexus", "game": "fallout2", "mod_id": 176,
+                 "files": [
+                   {"key": "main", "name": "^VOCK Fallout 2$", "categories": ["MAIN"]},
+                   {"key": "ini", "name": "^VOCK Fo2 ini$", "categories": ["MAIN"]},
+                   {"key": "floats", "name": "^VOCK Fo2 Floats$", "categories": ["OPTIONAL"], "optional": true},
+                   {"key": "pipboy", "name": "^VOCK Fo2 Pipboy$", "categories": ["OPTIONAL"], "optional": true}
+                 ]},
+      "ce": "full",
+      "profiles": ["ce-rp", "wine-rp"],
+      "notes": "Vocal Output Creation Kit by DweltVauller: voice acting for the talking heads, continuing THAT. Optional files: voiced floating text (vock:floats) and Pip-Boy holodisk narration (vock:pipboy). Settings: mods/vock-fo2.ini. CE lists V.O.C.K. as supported.",
+      "steps": [
+        {"op": "install_dats", "from": "main"},
+        {"op": "install_dats", "from": "ini", "order": false},
+        {"op": "install_dats", "from": "floats", "optional": true},
+        {"op": "install_dats", "from": "pipboy", "optional": true}
+      ]
+    },
+    {
       "id": "inventory-filter",
       "name": "Inventory Filter",
       "kind": "qol",

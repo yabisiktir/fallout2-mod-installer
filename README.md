@@ -124,6 +124,49 @@ f2install play --profile wine-rp
 - **Inventory Filter:** sets `AllowUnsafeScripting=1` in `ddraw.ini`, which it requires. F11 toggles it, and its settings are in `mods/InventoryFilter.dat/InvenFilter.ini`.
 - **Updates:** CrossOver or Wine is updated by its own app or Homebrew. `f2install update --profile wine-rp` reports mod updates.
 
+## Nexus Mods (voice acting and other non-GitHub mods)
+
+Some mods are published only on Nexus Mods. The catalog has the V.O.C.K. voice-acting chain:
+
+| mod | Nexus | what it adds |
+|---|---|---|
+| `talking-heads` | #45 | 160+ animated NPC portraits |
+| `that` | #67 | the first voice lines (alpha) |
+| `talking-heads-that-rpu-patch` | #45 | patch for RPU 2.4.34's updated maps |
+| `vock` | #176 | V.O.C.K. voice acting. Optional files: `vock:floats` (voiced floating text) and `vock:pipboy` (holodisk narration). |
+
+f2install downloads them through the **official Nexus Mods API** with your own personal API key. It never scrapes the website. One-time setup:
+
+1. Create a personal API key at <https://www.nexusmods.com/settings/api-keys>, then store it:
+
+   ```bash
+   f2install nexus login
+   ```
+
+   This prompts for the key with hidden input and keeps it in your login Keychain. `NEXUS_API_KEY` works too.
+
+2. **Free accounts only.** Nexus gives direct download links to Premium accounts only. Free accounts get them through the "Mod Manager Download" button (the same flow Vortex uses), so install the link handler:
+
+   ```bash
+   f2install nexus handler
+   ```
+
+   This adds `~/Applications/f2install nxm handler.app`, which claims `nxm://` links.
+
+Then name the mods you want. Dependencies are added automatically:
+
+```bash
+f2install install --profile wine-rp --gog-installer ~/Downloads/setup_fallout2_*.exe --all-mods --mods vock --nexus-optional vock:*
+```
+
+- **Premium accounts:** everything downloads by itself.
+- **Free accounts:** f2install opens each file's page in your browser (where you pass any check Nexus shows), you click **Mod Manager Download** → **Slow download**, and the download continues in the terminal.
+- **Your own downloads:** files you downloaded yourself can be added with `f2install nexus import FILE…`.
+- **Verification:** every file is checked with Nexus's MD5 search, so an archive is used only if Nexus confirms it is exactly that mod file.
+- **Other commands:** `f2install nexus status` shows the account and setup, `f2install nexus files 176` lists a mod's files, and `f2install nexus logout` removes the key.
+- **`--all-mods`:** it never includes Nexus mods, because they need your account and can be large. Name them with `--mods`.
+- **Archive contents:** Talking Heads and THAT have no content previews on Nexus. Their files are installed by putting every `.dat`/`.ini` from the archive into `mods/` and appending the `.dat` names to `mods_order.txt` in order.
+
 ## Dock
 
 To add the game to your Dock, drag the `.app` there from Finder. Don't move it out of the folder: it reads the game files from the folder it sits in.
@@ -141,6 +184,7 @@ To add the game to your Dock, drag the `.app` there from Finder. Don't move it o
 | `--f1-installer EXE` / `--f1-master-dat FILE` | | `ce-fo1in2` only: where Fallout 1 comes from |
 | `--fo1in2-extras A,B` | | `ce-fo1in2` only: turn on bundled mini-mods |
 | `--wine auto\|crossover\|wine\|PATH` | `auto` | `wine-rp` only: which runtime to use |
+| `--nexus-optional MOD:FILE,…` | | also install optional Nexus files, e.g. `vock:floats,vock:pipboy` or `vock:*` |
 | `--force` | | rebuild an existing profile; saves are carried over and the old folder is kept as `ce-rp.old-<date>` |
 
 To save defaults:
@@ -179,14 +223,18 @@ f2install mods
 | Fo1in2 | ce-fo1in2 | CE lists it as fully supported (v2.0+). |
 | FO2tweaks | ce-rp, wine-rp | CE needs v14.5+. | Choose components in `mods/fo2tweaks.ini`. The sfall `ddraw.dll` it ships isn't extracted. |
 | Lossless music (WAV) | ce-rp, wine-rp | ~1 GB. CE prefers `.acm` over `.wav`, so the matching HQ `.acm` tracks are moved to `backup/music-acm`. FLAC/WavPack need Windows codecs. |
+| Talking Heads, THAT, RPU patch, V.O.C.K. | ce-rp, wine-rp | From Nexus Mods (see above). CE lists Talking Heads and V.O.C.K. as supported; THAT isn't named there. |
 | Inventory Filter | wine-rp | sfall only: needs direct memory access, which CE can't do. It's published as a `.rar` file inside its repo (no releases), so f2install downloads it from the newest `v2.*` tag, checks its git SHA-1, and extracts it with macOS's `bsdtar`. |
 
-Mods are defined in [`f2install/manifest.json`](f2install/manifest.json). Each entry names a GitHub repo and either a release-asset regex (`asset`) or a file committed in the repo (`source`). It also has a compatibility value per engine (`ce`, `wine`), the `profiles` it applies to, and a list of install steps. A step with its own `profiles` list runs only for those profiles.
+Mods are defined in [`f2install/manifest.json`](f2install/manifest.json). Each entry names its source: a GitHub release-asset regex (`asset`), a file committed in a repo, or Nexus Mods files (`source`). A Nexus mod can have several files, selected by name regex, and some can be optional. Entries can also list the other mods they need (`requires`). It also has a compatibility value per engine (`ce`, `wine`), the `profiles` it applies to, and a list of install steps. A step with its own `profiles` list runs only for those profiles.
 
 | step | does |
 |---|---|
 | `extract` | unpack a `.zip` (or `.rar`/`.7z` via `bsdtar`) into `to` (default: the game folder), keeping names as they are; optional `include` / `exclude` globs |
 | `ini_set` | set `[section] key=value` in `file` (e.g. `ddraw.ini`), keeping comments |
+| `install_dats` | put every `.dat`/`.ini` in the archive into `mods/` and append the `.dat` names to `mods_order.txt` |
+
+Steps for a mod with several archives choose one with `"from": "<file key>"`. A step marked `"optional": true` is skipped when its file wasn't selected.
 | `mods_order_add` | append `entry` to `mods/mods_order.txt` if it's missing |
 | `prefer_wav_music` | move `.acm` tracks that have a `.wav` twin out of `dir` |
 | `rpu_postinstall` | RPU's `rpu-install.command`, ported to Python |
@@ -222,5 +270,5 @@ Mods are defined in [`f2install/manifest.json`](f2install/manifest.json). Each e
 python3 -m unittest discover -s tests
 ```
 
-The tests run offline. They cover the config editor, safe extraction, the RPU post-install port, the mod steps, the Fallout 1 DAT reader (against hand-encoded LZSS data), the Wine runtime choice and launch commands, the compiled launcher app, and full `ce-rp`, `ce-fo1in2` and `wine-rp` installs, updates and launches. The full installs use a fake game and a real (tiny) DMG built with `hdiutil`.
+The tests run offline. They cover the config editor, safe extraction, the RPU post-install port, the mod steps, the Fallout 1 DAT reader (against hand-encoded LZSS data), the Wine runtime choice and launch commands, the compiled launcher app, the Nexus client (with the API mocked: premium and free-account downloads, nxm links, md5 verification, imports, the handler app), dependency resolution, and full `ce-rp`, `ce-fo1in2` and `wine-rp` installs, updates and launches. The full installs use a fake game and a real (tiny) DMG built with `hdiutil`.
 

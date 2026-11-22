@@ -9,7 +9,7 @@ import shutil
 import subprocess
 import sys
 
-from . import __version__, config, installer, wine
+from . import __version__, config, installer, nexus, wine
 from .files import which
 from .mods import load_manifest
 from .ui import InstallError, human_size, info, ok, step, warn
@@ -39,6 +39,8 @@ def build_parser() -> argparse.ArgumentParser:
     f1.add_argument("--f1-master-dat", metavar="FILE", help="ce-fo1in2: master.dat from an existing Fallout 1 install")
     i.add_argument("--fo1in2-extras", type=_csv, metavar="NAME,NAME",
                    help="ce-fo1in2: enable bundled mini-mods, e.g. InterfaceUpscaled,ShowLootWeight,fo1_robodog")
+    i.add_argument("--nexus-optional", type=_csv, metavar="MOD:FILE,...",
+                   help="also install optional Nexus files, e.g. vock:floats,vock:pipboy (or vock:*)")
     i.add_argument("--wine", metavar="auto|crossover|wine|PATH",
                    help="wine-rp: which Windows runtime to use (default from config: auto, asks if both are installed)")
     i.add_argument("--resolution", metavar="WxH", help="window size, or 'auto' for the display's logical size")
@@ -56,6 +58,25 @@ def build_parser() -> argparse.ArgumentParser:
     pl.add_argument("--profile", choices=sorted(installer.PROFILES), default="ce-rp")
 
     sub.add_parser("mods", help="list known mods, their profiles and engine compatibility")
+
+    n = sub.add_parser("nexus", help="Nexus Mods account, downloads and the nxm:// link handler")
+    nsub = n.add_subparsers(dest="nexus_cmd", required=True)
+    nsub.add_parser("login", help="store your personal API key in the Keychain (you paste it; input is hidden)")
+    nsub.add_parser("logout", help="remove the stored API key")
+    nsub.add_parser("status", help="show the signed-in account and whether downloads are automatic")
+    nsub.add_parser("handler", help="install the nxm:// handler free accounts need for 'Mod Manager Download'")
+    ni = nsub.add_parser("import", help="add files you downloaded yourself (Nexus identifies them by md5)")
+    ni.add_argument("files", nargs="+")
+    nfe = nsub.add_parser("fetch", help="download catalog mods' Nexus files into the cache now "
+                                        "(waits for your 'Mod Manager Download' clicks on free accounts)")
+    nfe.add_argument("mods", type=_csv, metavar="ID,ID", help="catalog ids, e.g. vock (dependencies included)")
+    nfe.add_argument("--nexus-optional", type=_csv, metavar="MOD:FILE,...")
+    nfe.add_argument("--profile", choices=sorted(installer.PROFILES), default="wine-rp")
+    nf = nsub.add_parser("files", help="list a Nexus mod's files (for writing catalog entries)")
+    nf.add_argument("mod_id", type=int)
+    nf.add_argument("--game", default="fallout2")
+    nx = nsub.add_parser("nxm", help="(used by the handler app) accept an nxm:// link")
+    nx.add_argument("url")
     sub.add_parser("doctor", help="check that required tools are available")
 
     c = sub.add_parser("config", help="show or change settings")
@@ -76,7 +97,7 @@ def cmd_install(args, cfg) -> None:
         info(f"engine:   {plan.engine_asset.name} @ {plan.engine_asset.tag}")
     else:
         info(f"engine:   fallout2.exe + sfall (from RPU) on {plan.runtime.label}")
-    info("mods:     " + ", ".join(f"{m.id} {a.tag}" for m, a in plan.mods))
+    info("mods:     " + ", ".join(f"{m.id} {assets[0].tag}" for m, assets in plan.mods))
     if args.dry_run:
         ok("dry run: nothing changed")
         return
@@ -145,6 +166,48 @@ def cmd_config(args, _cfg) -> None:
             print(f"{k} = {v}")
 
 
+def cmd_nexus(args, cfg) -> None:
+    c = args.nexus_cmd
+    if c == "login":
+        nexus.login()
+    elif c == "logout":
+        nexus.logout()
+    elif c == "status":
+        if not nexus.api_key():
+            warn("no API key stored; run `f2install nexus login`")
+            return
+        u = nexus.validate()
+        premium = bool(u.get("is_premium"))
+        ok(f"signed in as {u['name']} ({'Premium: downloads are automatic' if premium else 'free account'})")
+        if not premium:
+            (info if nexus.handler_installed() else warn)(
+                "nxm:// handler " + ("installed" if nexus.handler_installed() else "missing: run `f2install nexus handler`"))
+    elif c == "handler":
+        app = nexus.install_handler()
+        ok(f"installed {app}")
+        info("On a mod's Files tab, 'Mod Manager Download' now hands the file to f2install. "
+             "If your browser asks which app should open nxm links, choose this one.")
+    elif c == "import":
+        cache = config.root_dir(cfg, args.root) / "downloads"
+        for f in args.files:
+            nexus.import_file(Path(f), cache)
+    elif c == "fetch":
+        cache = config.root_dir(cfg, args.root) / "downloads"
+        chosen = installer.choose_mods(load_manifest(), installer.PROFILES[args.profile], args.mods, False)
+        for m in [m for m in chosen if m.from_nexus]:
+            for a in installer.resolve(m, set(args.nexus_optional or [])):
+                step(f"{m.name}: {a.meta['display']} {a.tag} ({human_size(a.size)})")
+                info(f"cached {nexus.download(a, cache, wait=True)}")
+        ok("all Nexus files are in the cache")
+    elif c == "files":
+        for f in sorted(nexus.mod_files(args.game, args.mod_id), key=lambda f: (f.get("category_name") != "MAIN", -f.get("uploaded_timestamp", 0))):
+            print(f"{f['file_id']:>7}  {f.get('category_name', ''):<13} {str(f.get('version', '')):<8} "
+                  f"{human_size((f.get('size_kb') or 0) * 1024):>9}  {f.get('name')}  ({f.get('file_name')})")
+    elif c == "nxm":
+        path = nexus.queue_nxm(args.url)
+        ok(f"queued {path.name}")
+
+
 def cmd_play(args, cfg) -> None:
     dest = config.root_dir(cfg, args.root) / args.profile
     state = config.read_state(dest)
@@ -177,6 +240,8 @@ def main(argv: list[str] | None = None) -> int:
             cmd_doctor(args, cfg)
         elif args.command == "config":
             cmd_config(args, cfg)
+        elif args.command == "nexus":
+            cmd_nexus(args, cfg)
     except InstallError as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
