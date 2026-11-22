@@ -1,0 +1,88 @@
+{
+  "_comment": "Mod catalog. 'ce' is compatibility with fallout2-ce: full | partial | unsupported. 'steps' are applied in order inside the game directory. See README.md for the step reference.",
+  "engine": {
+    "id": "fallout2-ce",
+    "name": "Fallout 2 Community Edition (nightly)",
+    "repo": "fallout2-ce/fallout2-ce",
+    "tag": "continious",
+    "asset": "^Fallout\\.II\\.Community\\.Edition\\.dmg$",
+    "app_name": "Fallout II Community Edition.app",
+    "fallback": "latest"
+  },
+  "mods": [
+    {
+      "id": "rpu",
+      "name": "Restoration Project, updated (RPU)",
+      "kind": "core",
+      "repo": "BGforgeNet/Fallout2_Restoration_Project",
+      "asset": "^rpu_v[0-9.]+\\.zip$",
+      "ce": "full",
+      "profiles": ["ce-rp", "wine-rp"],
+      "notes": "Restores cut content. Includes the Unofficial Patch, HQ music, Party Orders, NPC Armor, Hero Appearance and Cassidy's talking head. Requires a new game.",
+      "steps": [
+        {"op": "extract", "to": "."},
+        {"op": "rpu_postinstall"}
+      ]
+    },
+    {
+      "id": "fo1in2",
+      "name": "Fallout 1 in 2 (Fallout Et Tu)",
+      "kind": "core",
+      "repo": "rotators/Fo1in2",
+      "asset": "^Fallout1in2\\.zip$",
+      "ce": "full",
+      "min_version": "2.0",
+      "profiles": ["ce-fo1in2"],
+      "notes": "Fallout 1 rebuilt in the Fallout 2 engine. Needs your Fallout 1 master.dat (GOG installer). Settings: Fallout1in2/config/fo1_settings.ini (change before starting a game).",
+      "steps": [
+        {"op": "extract", "to": "."},
+        {"op": "fo1in2_postinstall", "dir": "Fallout1in2"}
+      ]
+    },
+    {
+      "id": "fo2tweaks",
+      "name": "FO2tweaks",
+      "kind": "qol",
+      "repo": "BGforgeNet/FO2tweaks",
+      "asset": "^fo2tweaks_v[0-9.]+\\.zip$",
+      "ce": "full",
+      "min_version": "14.5",
+      "profiles": ["ce-rp", "wine-rp"],
+      "notes": "Configurable convenience tweaks (auto-reload, speedups, HP over head, ...). Choose components in mods/fo2tweaks.ini.",
+      "steps": [
+        {"op": "extract", "to": ".", "exclude": ["ddraw.dll"]},
+        {"op": "mods_order_add", "entry": "fo2tweaks.dat"}
+      ]
+    },
+    {
+      "id": "music-lossless",
+      "name": "Lossless music (WAV)",
+      "kind": "audio",
+      "repo": "BGforgeNet/Fallout2-HQ-music",
+      "asset": "^fallout_music_lossless_wav_v[0-9.]+\\.zip$",
+      "ce": "full",
+      "profiles": ["ce-rp", "wine-rp"],
+      "notes": "Uncompressed soundtrack (~1 GB), WAV variant. CE: matching .acm tracks move to backup/music-acm because CE prefers .acm. Wine: sfall plays the .wav files through DirectShow (AllowDShowSound=1); the .acm files stay as a fallback.",
+      "steps": [
+        {"op": "extract", "to": "data/sound/music", "include": ["*.wav"]},
+        {"op": "prefer_wav_music", "dir": "data/sound/music", "profiles": ["ce-rp"]},
+        {"op": "ini_set", "file": "ddraw.ini", "section": "Sound", "key": "AllowDShowSound", "value": 1, "profiles": ["wine-rp"]}
+      ]
+    },
+    {
+      "id": "inventory-filter",
+      "name": "Inventory Filter",
+      "kind": "qol",
+      "repo": "rotators/InventoryFilter",
+      "source": {"path": "archive/F2-InventoryFilter_{tag}_en.rar", "tag_pattern": "^v2\\."},
+      "ce": "unsupported",
+      "profiles": ["wine-rp"],
+      "notes": "Category buttons, Drop All and party swap in inventory/barter/loot screens. sfall only: needs direct memory access (AllowUnsafeScripting=1), which CE can't do. Toggle with F11; settings in mods/InventoryFilter.dat/InvenFilter.ini.",
+      "steps": [
+        {"op": "extract", "to": ".", "include": ["mods/*"]},
+        {"op": "ini_set", "file": "ddraw.ini", "section": "Debugging", "key": "AllowUnsafeScripting", "value": 1},
+        {"op": "mods_order_add", "entry": "InventoryFilter.dat"}
+      ]
+    }
+  ]
+}
