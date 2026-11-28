@@ -675,6 +675,22 @@ class AddModsTest(unittest.TestCase):
                 installer.add_mods(dest, ["vock"], sorted(dl.iterdir()))
             self.assertEqual(len(list((g / "backup").glob("mods_order-*.txt"))), 1)
 
+    def test_add_finds_files_in_cache(self):
+        with tempfile.TemporaryDirectory() as t:
+            t = Path(t).resolve()
+            dest = t / "games" / "wine-rp"
+            g = make_vanilla(dest)
+            (g / "mods").mkdir()
+            (g / "mods" / "mods_order.txt").write_text("rpu.dat\nfo2tweaks.dat\n")
+            config.write_state(dest, {"profile": "wine-rp", "mods": {"rpu": {}}})
+            d = t / "games" / "downloads" / "nexus__fallout2__45" / "305"
+            d.mkdir(parents=True)
+            with zipfile.ZipFile(d / "RPU - Talking Heads Addon-45-3-7-1716325907.zip", "w") as zf:
+                zf.writestr("talking_heads.dat", "th")
+            with mock.patch.object(nexus, "api_key", return_value=None):
+                installer.add_mods(dest, ["talking-heads"], [])
+            self.assertEqual((g / "mods" / "mods_order.txt").read_text().split(), ["rpu.dat", "talking_heads.dat", "fo2tweaks.dat"])
+
     def test_add_reports_missing_download(self):
         with tempfile.TemporaryDirectory() as t:
             dest = Path(t) / "wine-rp"

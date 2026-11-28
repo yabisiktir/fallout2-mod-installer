@@ -399,6 +399,9 @@ def add_mods(dest: Path, mod_ids: list[str], files: list[Path]) -> None:
         ok("nothing to add: the profile already has " + ", ".join(mod_ids))
         return
 
+    # Downloads already in the cache (nexus__<game>__<mod>/<file id>/) count too.
+    cache = dest.parent / "downloads"
+    files = list(files) + [p for p in cache.glob("nexus__*/*/*") if p.is_file() and p.suffix not in (".verified", ".part")]
     plan = []
     for m in todo:
         if m.from_nexus:

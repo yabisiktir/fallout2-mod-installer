@@ -58,7 +58,8 @@ def build_parser() -> argparse.ArgumentParser:
     ad.add_argument("mods", type=_csv, metavar="ID,ID", help="catalog ids, e.g. vock (dependencies included)")
     ad.add_argument("--profile", choices=sorted(installer.PROFILES), default="ce-rp")
     ad.add_argument("--files", nargs="+", default=[], metavar="FILE",
-                    help="downloaded archives, e.g. ~/Downloads/*.zip (only matching ones are used)")
+                    help="downloaded archives, e.g. ~/Downloads/*.zip (only matching ones are used; "
+                         "files already in the downloads cache are found automatically)")
 
     pl = sub.add_parser("play", help="launch a profile")
     pl.add_argument("--profile", choices=sorted(installer.PROFILES), default="ce-rp")
