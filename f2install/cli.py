@@ -54,6 +54,12 @@ def build_parser() -> argparse.ArgumentParser:
     u.add_argument("--profile", choices=sorted(installer.PROFILES), default="ce-rp")
     u.add_argument("--check", action="store_true", help="only report what would change")
 
+    ad = sub.add_parser("add", help="add catalog mods to an installed profile (Nexus mods from files you downloaded)")
+    ad.add_argument("mods", type=_csv, metavar="ID,ID", help="catalog ids, e.g. vock (dependencies included)")
+    ad.add_argument("--profile", choices=sorted(installer.PROFILES), default="ce-rp")
+    ad.add_argument("--files", nargs="+", default=[], metavar="FILE",
+                    help="downloaded archives, e.g. ~/Downloads/*.zip (only matching ones are used)")
+
     pl = sub.add_parser("play", help="launch a profile")
     pl.add_argument("--profile", choices=sorted(installer.PROFILES), default="ce-rp")
 
@@ -232,6 +238,9 @@ def main(argv: list[str] | None = None) -> int:
             cmd_install(args, cfg)
         elif args.command == "update":
             installer.update(config.root_dir(cfg, args.root) / args.profile, check_only=args.check)
+        elif args.command == "add":
+            installer.add_mods(config.root_dir(cfg, args.root) / args.profile, args.mods,
+                               [Path(f).expanduser() for f in args.files])
         elif args.command == "play":
             cmd_play(args, cfg)
         elif args.command == "mods":

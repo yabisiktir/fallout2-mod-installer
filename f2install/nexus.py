@@ -389,3 +389,33 @@ def find_cached(asset: Asset, cache_dir: Path) -> Path | None:
         if p.suffix != ".verified" and p.with_name(p.name + ".verified").exists():
             return p
     return None
+
+
+def parse_download_name(path: Path, mod_id: int) -> tuple[str, str] | None:
+    """(display name, version) from a Nexus manual-download file name, if it is for `mod_id`.
+
+    Nexus names downloads "<display name>-<mod id>-<version>-<timestamp>.<ext>" (older
+    style) or "<display name> <mod id> <version> <date> <tag>.<ext>".
+    """
+    m = re.search(rf"[- ]{mod_id}[- ]", path.name)
+    if not m:
+        return None
+    name = path.name[:m.start()].strip()
+    rest = path.name[m.end():]
+    ver = re.match(r"([0-9][0-9.\-]*?)(?=[- ]\d{9,}|[- ]\d{4}-\d\d-\d\dT|\.[a-z0-9]+$)", rest)
+    version = (ver.group(1) if ver else "").replace("-", ".").strip(".")
+    return name, version
+
+
+def match_local(game: str, mod_id: int, spec: FileSpec, files: list[Path]) -> tuple[Path, str] | None:
+    """The newest file in `files` whose Nexus display name matches `spec`."""
+    rx = re.compile(spec.name, re.I)
+    hits = []
+    for f in files:
+        parsed = parse_download_name(f, mod_id)
+        if parsed and rx.search(parsed[0]):
+            hits.append((f.stat().st_mtime, f, parsed[1]))
+    if not hits:
+        return None
+    _, f, version = max(hits)
+    return f, version

@@ -162,6 +162,14 @@ f2install install --profile wine-rp --gog-installer ~/Downloads/setup_fallout2_*
 - **Premium accounts:** everything downloads by itself.
 - **Free accounts:** f2install opens each file's page in your browser (where you pass any check Nexus shows), you click **Mod Manager Download** → **Slow download**, and the download continues in the terminal.
 - **Your own downloads:** files you downloaded yourself can be added with `f2install nexus import FILE…`.
+- **Adding to a profile you already have, no API key needed:** download the files with **Manual download**, then run
+
+  ```bash
+  f2install add vock --profile ce-rp --files ~/Downloads/*.zip
+  ```
+
+  This recognises each file by the name Nexus gives downloads (display name + mod id), adds the mods it requires, backs up `mods/mods_order.txt`, and skips mods the profile already has. Without an API key the files can't be checked against Nexus, and it says so.
+- **Load order:** Talking Heads, THAT's `talking_heads_audio.dat`, the RPU patch and the V.O.C.K. files go in that order just ahead of `fo2tweaks.dat`, as the Talking Heads and patch readmes require.
 - **Verification:** every file is checked with Nexus's MD5 search, so an archive is used only if Nexus confirms it is exactly that mod file.
 - **Other commands:** `f2install nexus status` shows the account and setup, `f2install nexus files 176` lists a mod's files, and `f2install nexus logout` removes the key.
 - **`--all-mods`:** it never includes Nexus mods, because they need your account and can be large. Name them with `--mods`.

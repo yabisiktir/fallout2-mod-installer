@@ -81,7 +81,7 @@
       "profiles": ["ce-rp", "wine-rp"],
       "notes": "160+ animated portraits (talking heads) for NPCs, by Goat_Boy. For RPU only. Nexus Mods download (API key needed). CE lists Talking Heads as supported.",
       "steps": [
-        {"op": "install_dats", "from": "main"}
+        {"op": "install_dats", "from": "main", "before": "fo2tweaks.dat"}
       ]
     },
     {
@@ -96,7 +96,7 @@
       "profiles": ["ce-rp", "wine-rp"],
       "notes": "First voice acting for the talking heads, by Black_Electric (alpha, last updated 2023). Not named in CE's compatibility list, though V.O.C.K., which builds on it, is.",
       "steps": [
-        {"op": "install_dats", "from": "main"}
+        {"op": "install_dats", "from": "main", "before": "fo2tweaks.dat"}
       ]
     },
     {
@@ -111,7 +111,7 @@
       "profiles": ["ce-rp", "wine-rp"],
       "notes": "Talking Heads' patch for RPU 2.4.34's updated maps; its page says THAT is required.",
       "steps": [
-        {"op": "install_dats", "from": "patch"}
+        {"op": "install_dats", "from": "patch", "before": "fo2tweaks.dat"}
       ]
     },
     {
@@ -131,10 +131,10 @@
       "profiles": ["ce-rp", "wine-rp"],
       "notes": "Vocal Output Creation Kit by DweltVauller: voice acting for the talking heads, continuing THAT. Optional files: voiced floating text (vock:floats) and Pip-Boy holodisk narration (vock:pipboy). Settings: mods/vock-fo2.ini. CE lists V.O.C.K. as supported.",
       "steps": [
-        {"op": "install_dats", "from": "main"},
+        {"op": "install_dats", "from": "main", "before": "fo2tweaks.dat"},
         {"op": "install_dats", "from": "ini", "order": false},
-        {"op": "install_dats", "from": "floats", "optional": true},
-        {"op": "install_dats", "from": "pipboy", "optional": true}
+        {"op": "install_dats", "from": "floats", "optional": true, "before": "fo2tweaks.dat"},
+        {"op": "install_dats", "from": "pipboy", "optional": true, "before": "fo2tweaks.dat"}
       ]
     },
     {

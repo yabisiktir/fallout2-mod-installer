@@ -90,13 +90,13 @@ def apply_steps(mod: Mod, archives: Path | dict[str, Path], game: Path, ctx: dic
         if op == "extract":
             extract_archive(archive, game / s.get("to", "."), include=s.get("include"), exclude=s.get("exclude"))
         elif op == "install_dats":
-            install_dats(archive, game, s.get("order", True))
+            install_dats(archive, game, s.get("order", True), before=s.get("before"))
         elif op == "ini_set":
             ini_set(game, s["file"], s["section"], s["key"], s["value"])
         elif op == "rpu_postinstall":
             rpu_postinstall(game)
         elif op == "mods_order_add":
-            mods_order_add(game, s["entry"])
+            mods_order_add(game, s["entry"], before=s.get("before"))
         elif op == "prefer_wav_music":
             prefer_wav_music(game, s["dir"])
         elif op == "fo1in2_postinstall":
@@ -105,9 +105,10 @@ def apply_steps(mod: Mod, archives: Path | dict[str, Path], game: Path, ctx: dic
             raise InstallError(f"{mod.id}: unknown step '{op}' in manifest")
 
 
-def install_dats(archive: Path, game: Path, add_to_order: bool = True) -> list[str]:
+def install_dats(archive: Path, game: Path, add_to_order: bool = True, before: str | None = None) -> list[str]:
     """Put every .dat (and .ini) in the archive into mods/, wherever it sits inside the
-    archive, and append the .dat names to mods/mods_order.txt in archive order.
+    archive, and add the .dat names to mods/mods_order.txt in archive order: at the end,
+    or just ahead of `before` (e.g. Talking Heads must load before fo2tweaks.dat).
 
     Many Nexus mods are "drop the .dat into mods": some archives hold it at the root,
     others under mods/ or a version folder, so the layout isn't trusted.
@@ -128,7 +129,7 @@ def install_dats(archive: Path, game: Path, add_to_order: bool = True) -> list[s
         raise InstallError(f"{archive.name} contains no .dat or .ini files")
     if add_to_order:
         for n in names:
-            mods_order_add(game, n)
+            mods_order_add(game, n, before=before)
     info(f"installed {', '.join(placed)} into mods/")
     return names
 
@@ -143,16 +144,24 @@ def ini_set(game: Path, file: str, section: str, key: str, value: str | int) -> 
     info(f"{file}: [{section}] {key}={value}")
 
 
-def mods_order_add(game: Path, entry: str) -> None:
+def mods_order_add(game: Path, entry: str, before: str | None = None) -> None:
+    """Add `entry` to mods/mods_order.txt if missing: just ahead of `before` when that's
+    listed (so a group added one by one keeps its order), otherwise at the end."""
     order = game / "mods" / "mods_order.txt"
     if not order.exists():
         return  # without a load order file, every mods/*.dat is loaded anyway
     lines = order.read_text(errors="replace").splitlines()
-    if entry.lower() not in (l.strip().lower() for l in lines):
+    names = [l.strip().lower() for l in lines]
+    if entry.lower() in names:
+        return
+    if before and before.lower() in names:
+        lines.insert(names.index(before.lower()), entry)
+        where = f"before {before}"
+    else:
         lines.append(entry)
-        order.write_text("\n".join(lines) + "\n")
-        info(f"added {entry} to mods/mods_order.txt")
-
+        where = "at the end"
+    order.write_text("\n".join(lines) + "\n")
+    info(f"added {entry} to mods/mods_order.txt ({where})")
 
 def prefer_wav_music(game: Path, music_dir: str) -> None:
     """CE looks for .acm before .wav, so move .acm tracks that have a .wav twin aside."""

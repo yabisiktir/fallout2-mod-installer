@@ -378,3 +378,58 @@ def _check_mods(manifest: dict, state: dict) -> None:
                  "Mod updates need a reinstall: `f2install install --force ...` (saves are carried over).")
         else:
             info(f"{m.name}: up to date ({info_['tag']})")
+
+
+def add_mods(dest: Path, mod_ids: list[str], files: list[Path]) -> None:
+    """Install catalog mods into an existing profile, in place.
+
+    Nexus mods come from `files` you downloaded yourself (matched by the names Nexus
+    gives downloads); other mods are downloaded as usual. mods/mods_order.txt is backed
+    up first. Mods the profile already has are skipped.
+    """
+    state = config.read_state(dest)
+    if not state:
+        raise InstallError(f"No f2install profile at {dest}")
+    profile = PROFILES[state["profile"]]
+    game = dest / profile.game_subdir
+    manifest = load_manifest()
+    have = set(state.get("mods", {}))
+    todo = [m for m in choose_mods(manifest, profile, mod_ids, False) if m.id not in have]
+    if not todo:
+        ok("nothing to add: the profile already has " + ", ".join(mod_ids))
+        return
+
+    plan = []
+    for m in todo:
+        if m.from_nexus:
+            src, archives, versions = m.source, {}, []
+            for f in src["files"]:
+                spec = nexus.FileSpec(f["name"], key=f["key"])
+                hit = nexus.match_local(src["game"], src["mod_id"], spec, files)
+                if hit:
+                    archives[f["key"]], v = hit
+                    versions.append(v)
+                elif not f.get("optional"):
+                    raise InstallError(
+                        f"{m.name}: no downloaded file matches {f['name']!r}. Download it from "
+                        f"https://www.nexusmods.com/{src['game']}/mods/{src['mod_id']}?tab=files (Manual download)")
+            plan.append((m, archives, versions[0] if versions else ""))
+        else:
+            assets = resolve(m)
+            plan.append((m, archives_for(assets, [fetch(a, dest.parent / "downloads") for a in assets]), assets[0].tag))
+
+    order = game / "mods" / "mods_order.txt"
+    if order.exists():
+        backup = game / "backup" / f"mods_order-{time.strftime('%Y%m%d-%H%M%S')}.txt"
+        backup.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(order, backup)
+        info(f"backed up mods_order.txt to {backup.relative_to(dest)}")
+    for m, archives, version in plan:
+        step(f"Adding {m.name} {version}".rstrip())
+        for key, path in archives.items():
+            info(f"{key or 'file'}: {path.name}" + ("  (not checked with Nexus: no API key)" if m.from_nexus and not nexus.api_key() else ""))
+        apply_steps(m, archives, game, {"profile": profile.id})
+        state.setdefault("mods", {})[m.id] = {"tag": version, "asset": next(iter(archives.values())).name,
+                                              "files": [p.name for p in archives.values()], "added": True}
+    config.write_state(dest, state)
+    ok(f"added {', '.join(m.id for m, _, _ in plan)} to {profile.id}")

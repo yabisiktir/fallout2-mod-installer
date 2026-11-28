@@ -636,6 +636,54 @@ class NexusCatalogTest(unittest.TestCase):
                     installer.make_plan(args, dict(config.DEFAULTS))
 
 
+class AddModsTest(unittest.TestCase):
+    def test_add_nexus_mods_from_downloads_in_load_order(self):
+        with tempfile.TemporaryDirectory() as t:
+            t = Path(t).resolve()
+            dest = t / "games" / "wine-rp"
+            g = make_vanilla(dest)
+            extract_zip(make_rpu_zip(t / "rpu.zip"), g)
+            mods.rpu_postinstall(g)
+            (g / "mods" / "mods_order.txt").write_text("rpu.dat\nparty_orders.dat\nfo2tweaks.dat\nInventoryFilter.dat\n")
+            config.write_state(dest, {"profile": "wine-rp", "mods": {"rpu": {"tag": "v2.4.34"}}})
+            dl = t / "dl"
+            dl.mkdir()
+            def z(name, inner):
+                with zipfile.ZipFile(dl / name, "w") as zf:
+                    for n in inner:
+                        zf.writestr(n, n)
+            z("RPU - Talking Heads Addon-45-3-7-1716325907.zip", ["talking_heads.dat", "Readme.txt"])
+            z("THAT Main File - Voices for Talking Heads-67-0-4-0-1689485927.zip", ["THAT/mods/talking_heads_audio.dat"])
+            z("RPU 2.4.34 Patch-45-2-0-1771639299.zip", ["talking_heads_that_rpu_map_update_patch.dat", "Readme.txt"])
+            z("VOCK Fallout 2 176 1.15 2026-11-13T03-52Z 39gLGyrk.zip", ["vock-fo2.dat"])
+            z("VOCK Fo2 ini 176 1.15 2026-11-13T03-54Z mVJMbYEW.zip", ["vock-fo2.ini"])
+            z("VOCK Fo2 Floats 176 1.15 2026-11-13T03-52Z DnC03wf7.zip", ["vock-fo2-floats.dat"])
+            z("unrelated 12 1.0.zip", ["other.dat"])
+            with mock.patch.object(nexus, "api_key", return_value=None):
+                installer.add_mods(dest, ["vock"], sorted(dl.iterdir()))
+            order = (g / "mods" / "mods_order.txt").read_text().split()
+            self.assertEqual(order, ["rpu.dat", "party_orders.dat", "talking_heads.dat", "talking_heads_audio.dat",
+                                     "talking_heads_that_rpu_map_update_patch.dat", "vock-fo2.dat",
+                                     "vock-fo2-floats.dat", "fo2tweaks.dat", "InventoryFilter.dat"])
+            self.assertTrue((g / "mods" / "vock-fo2.ini").exists())
+            self.assertFalse((g / "mods" / "other.dat").exists())
+            self.assertEqual(len(list((g / "backup").glob("mods_order-*.txt"))), 1)
+            st = config.read_state(dest)["mods"]
+            self.assertEqual((st["vock"]["tag"], st["talking-heads"]["tag"], st["that"]["tag"]), ("1.15", "3.7", "0.4.0"))
+            # nothing left to add the second time
+            with mock.patch.object(nexus, "api_key", return_value=None):
+                installer.add_mods(dest, ["vock"], sorted(dl.iterdir()))
+            self.assertEqual(len(list((g / "backup").glob("mods_order-*.txt"))), 1)
+
+    def test_add_reports_missing_download(self):
+        with tempfile.TemporaryDirectory() as t:
+            dest = Path(t) / "wine-rp"
+            dest.mkdir()
+            config.write_state(dest, {"profile": "wine-rp", "mods": {"rpu": {}}})
+            with self.assertRaisesRegex(InstallError, "Manual download"):
+                installer.add_mods(dest, ["talking-heads"], [])
+
+
 def make_fake_dmg(path: Path, app_name: str) -> None:
     src = path.parent / "dmgsrc"
     app = src / app_name / "Contents"
