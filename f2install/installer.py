@@ -10,7 +10,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import config, dat1, engine, gog, nexus, wine
+from . import config, dat1, engine, gog, nexus, savegame, wine
+from .dat2 import GameFiles
 from .files import which
 from .github import Asset, download, find_asset, find_repo_file, version_tuple
 from .mods import Mod, apply_steps, load_manifest
@@ -427,6 +428,7 @@ def add_mods(dest: Path, mod_ids: list[str], files: list[Path]) -> None:
         backup.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(order, backup)
         info(f"backed up mods_order.txt to {backup.relative_to(dest)}")
+    party_before = _party(game)
     for m, archives, version in plan:
         step(f"Adding {m.name} {version}".rstrip())
         for key, path in archives.items():
@@ -436,3 +438,36 @@ def add_mods(dest: Path, mod_ids: list[str], files: list[Path]) -> None:
                                               "files": [p.name for p in archives.values()], "added": True}
     config.write_state(dest, state)
     ok(f"added {', '.join(m.id for m, _, _ in plan)} to {profile.id}")
+    _update_saves(game, party_before, _party(game), dest)
+
+
+def _party(game: Path) -> savegame.PartyInfo | None:
+    ce_dats = [game / "ce.dat", *sorted(game.glob("*.app/Contents/Resources/ce.dat"))]
+    try:
+        return savegame.read_party(GameFiles(game, [p for p in ce_dats if p.exists()]))
+    except (OSError, ValueError) as e:
+        warn(f"couldn't read the party member list: {e}")
+        return None
+
+
+def _update_saves(game: Path, before: savegame.PartyInfo | None, after: savegame.PartyInfo | None, dest: Path) -> None:
+    """Saves size some data by the number of party members; carry them over when mods add some."""
+    if before is None or after is None or [m.pid for m in before.members] == [m.pid for m in after.members]:
+        return
+    slots = savegame.slots(game)
+    if not slots:
+        return
+    if after.count < before.count or [m.pid for m in after.members[:before.count]] != [m.pid for m in before.members]:
+        warn(f"the party member list changed in a way existing saves can't follow ({before.count} -> {after.count} "
+             "entries, not just added at the end). Saves made before this won't load; start a new game.")
+        return
+    step(f"Updating {len(slots)} save(s): party members {before.count} -> {after.count}")
+    result = savegame.migrate(game, before, after)
+    if result.backup:
+        info(f"saves backed up to {result.backup.relative_to(dest)}")
+    if result.migrated:
+        ok(f"updated {', '.join(result.migrated)}")
+    for name, why in result.skipped.items():
+        warn(f"{name} left as it was ({why}); it won't load with these mods. The backup has it.")
+    if result.migrated:
+        info("New companions on maps you've already visited may not appear in these saves.")

@@ -18,7 +18,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from f2install import config, dat1, engine, files, github, installer, mods, nexus, wine  # noqa: E402
+from f2install import config, dat1, dat2, engine, files, github, installer, mods, nexus, savegame, wine  # noqa: E402
 from f2install.cfgfile import CfgFile  # noqa: E402
 from f2install.files import extract_zip, lowercase_tree  # noqa: E402
 from f2install.ui import InstallError  # noqa: E402
@@ -874,6 +874,166 @@ class EndToEndTest(unittest.TestCase):
             argv = popen.call_args.args[0]
             self.assertEqual(argv[:3], [rt.wine, "--bottle", "f2install-wine-rp"])
             self.assertEqual(popen.call_args.kwargs["cwd"], dest)
+
+
+AI_TXT = """[PARTY A CUSTOM]
+packet_num=10
+max_dist=12
+min_to_hit=10
+min_hp=10
+aggression=45
+hurt_too_much=blind,crippled_legs
+secondary_freq=10
+called_freq=10
+font=101
+color=58
+outline_color=55
+chance=25
+run_start=1
+run_end=2
+move_start=3
+move_end=4
+attack_start=5
+attack_end=6
+miss_start=7
+miss_end=8
+hit_head_start=1
+hit_head_end=2
+hit_left_arm_start=1
+hit_left_arm_end=2
+hit_right_arm_start=1
+hit_right_arm_end=2
+hit_torso_start=1
+hit_torso_end=2
+hit_right_leg_start=1
+hit_right_leg_end=2
+hit_left_leg_start=1
+hit_left_leg_end=2
+hit_eyes_start=1
+hit_eyes_end=2
+hit_groin_start=1
+hit_groin_end=2
+area_attack_mode=be_sure
+best_weapon=ranged
+distance=charge
+attack_who=closest
+chem_use=sometimes
+run_away_mode=coward
+chem_primary_desire=81
+disposition=custom
+"""
+
+
+def ai_section(num: int, disposition: str = "custom") -> str:
+    return AI_TXT.replace("packet_num=10", f"packet_num={num}").replace("disposition=custom", f"disposition={disposition}") \
+        .replace("[PARTY A CUSTOM]", f"[P{num}]")
+
+
+def write_dat2(path: Path, files_: dict[str, bytes]) -> None:
+    import struct, zlib
+    data, tree, off = b"", b"", 0
+    for name, raw in files_.items():
+        packed = zlib.compress(raw)
+        tree += struct.pack("<I", len(name)) + name.encode() + struct.pack("<BIII", 1, len(raw), len(packed), off)
+        data += packed
+        off += len(packed)
+    tree = struct.pack("<I", len(files_)) + tree
+    path.write_bytes(data + tree + struct.pack("<II", len(tree), len(data) + len(tree) + 8))
+
+
+def fake_save(count: int, packets: list[int], party_len: int = 2) -> bytes:
+    """SAVE.DAT bytes with just the blocks savegame.py looks at, for `count` party entries."""
+    import struct
+    i = lambda *v: struct.pack(f">{len(v)}i", *v)
+    b = b"HEADER" * 10 + i(*range(19)) + i(3, 8, 14, -1)
+    perks = [0] * (count * savegame.PERK_COUNT)
+    perks[5] = 1
+    b += i(*perks) + i(0)  # perks, combat state (not in combat)
+    for n in packets:
+        b += savegame.encode_ai_packet(savegame.ai_packets(ai_section(n))[n])
+    b += i(4, 7, 9000, 0, 0) + b"\x05" * 33  # stats, then filler up to the movies
+    b += bytes([1] * 4 + [0] * 13) + i(*([0] * savegame.SKILL_USES))
+    b += i(party_len, 20000, *range(100, 100 + party_len - 1))
+    levels = [0] * ((count - 1) * 3)
+    levels[0:3] = [2, 6, 1]
+    b += i(*levels) + i(1, 500, 3, 77, 5, 0) + i(1, 0, 0, 1)  # queue: one script event; interface
+    return b
+
+
+class SaveGameTest(unittest.TestCase):
+    def party(self, pids_ai: list[tuple[int, int, str]]) -> savegame.PartyInfo:
+        ai = "".join(ai_section(n, d) for _, n, d in pids_ai)
+        info = savegame.PartyInfo([], savegame.ai_packets(ai))
+        for pid, n, _ in pids_ai:
+            path = f"proto\\critters\\{pid & 0xFFFFFF:08d}.pro"
+            info.members.append(savegame.PartyMember(pid, path, n))
+            info.protos[path] = b"proto%d" % pid
+        return info
+
+    def test_encode_ai_packet(self):
+        import struct
+        v = struct.unpack(">45i", savegame.encode_ai_packet(savegame.ai_packets(AI_TXT)[10]))
+        self.assertEqual(v[:6], (10, 12, 10, 10, 45, 0x40 | 0x0C))
+        self.assertEqual(v[34:36], (1, 3))            # hit_groin_end + 1, as aiInit does
+        self.assertEqual(v[36:42], (2, 4, 1, 4, 3, 0))  # enums; run_away_mode shifted down by one
+        self.assertEqual(v[42:], (81, -1, -1))
+        self.assertTrue(savegame.saves_ai(savegame.ai_packets(AI_TXT)[10]))
+        self.assertFalse(savegame.saves_ai(savegame.ai_packets(ai_section(3, "aggressive"))[3]))
+
+    def test_migrate_appended_members(self):
+        old = self.party([(0x1000001, 10, "custom"), (0x1000002, 11, "aggressive"), (0x1000003, 12, "custom")])
+        new = self.party([(0x1000001, 10, "custom"), (0x1000002, 11, "aggressive"), (0x1000003, 12, "custom"),
+                          (0x1000004, 13, "custom"), (0x1000005, 14, "coward")])
+        before = fake_save(3, [10, 12])
+        after = savegame.migrate_save_dat(before, old, new)
+        self.assertEqual(after, fake_save(5, [10, 12, 13]))
+        with self.assertRaises(savegame.MigrationError):   # already migrated
+            savegame.migrate_save_dat(after, old, new)
+
+    def test_migrate_refuses_reordered_party(self):
+        old = self.party([(0x1000001, 10, "custom"), (0x1000002, 12, "custom")])
+        new = self.party([(0x1000002, 12, "custom"), (0x1000001, 10, "custom"), (0x1000003, 13, "custom")])
+        with self.assertRaises(savegame.MigrationError):
+            savegame.migrate_save_dat(fake_save(2, [10, 12]), old, new)
+
+    def test_migrate_slots_and_protos(self):
+        import gzip
+        old = self.party([(0x1000001, 10, "custom"), (0x1000002, 12, "custom")])
+        new = self.party([(0x1000001, 10, "custom"), (0x1000002, 12, "custom"), (0x1000003, 13, "custom")])
+        with tempfile.TemporaryDirectory() as t:
+            game = Path(t)
+            for name, data in (("SLOT01", fake_save(2, [10, 12])), ("SLOT02", b"garbage" * 100)):
+                (game / "data/savegame" / name).mkdir(parents=True)
+                (game / "data/savegame" / name / "SAVE.DAT").write_bytes(data)
+            r = savegame.migrate(game, old, new)
+            self.assertEqual(r.migrated, ["SLOT01"])
+            self.assertIn("SLOT02", r.skipped)
+            self.assertEqual((game / "data/savegame/SLOT01/SAVE.DAT").read_bytes(), fake_save(3, [10, 12, 13]))
+            self.assertEqual(gzip.open(game / "data/savegame/SLOT01/proto/critters/00000003.pro").read(), b"proto%d" % 0x1000003)
+            self.assertEqual((r.backup / "SLOT01/SAVE.DAT").read_bytes(), fake_save(2, [10, 12]))
+
+    def test_game_files_priority_and_read_party(self):
+        with tempfile.TemporaryDirectory() as t:
+            game = Path(t)
+            (game / "mods").mkdir()
+            party = lambda *pids: "".join(f"[Party Member {k}]\nparty_member_pid={p}\n" for k, p in enumerate(pids)).encode()
+            lst = b"00000001.pro\n00000002.pro\n00000003.pro\n"
+            pro = lambda n: bytes(36) + n.to_bytes(4, "big") + bytes(8)
+            write_dat2(game / "master.dat", {"data\\party.txt": party(16777216, 16777217),
+                                             "data\\ai.txt": ai_section(10).encode(),
+                                             "proto\\critters\\critters.lst": lst,
+                                             "proto\\critters\\00000001.pro": pro(10)})
+            write_dat2(game / "mods" / "a.dat", {"data\\party.txt": b"ignored: lower priority"})
+            write_dat2(game / "mods" / "b.dat", {"data\\party.txt": party(16777216, 16777217, 16777219),
+                                                 "data\\ai.txt": (ai_section(10) + ai_section(13)).encode(),
+                                                 "proto\\critters\\00000003.pro": pro(13)})
+            (game / "mods" / "mods_order.txt").write_text("a.dat\n;b.dat commented\nb.dat\n")
+            info = savegame.read_party(dat2.GameFiles(game))
+            self.assertEqual([m.pid for m in info.members], [16777216, 16777217, 16777219])
+            self.assertEqual([m.ai_packet for m in info.members], [None, 10, 13])
+            self.assertEqual(info.ai_sequence(), [10, 13])
+            (game / "mods" / "mods_order.txt").write_text("b.dat\na.dat\n")
+            self.assertEqual(dat2.GameFiles(game).read("data\\party.txt"), b"ignored: lower priority")
 
 
 if __name__ == "__main__":
