@@ -133,6 +133,7 @@ Some mods are published only on Nexus Mods. The catalog has the V.O.C.K. voice-a
 | `talking-heads` | #45 | 160+ animated NPC portraits |
 | `that` | #67 | the first voice lines (alpha) |
 | `talking-heads-that-rpu-patch` | #45 | patch for RPU 2.4.34's updated maps |
+| `companion-expansion` | #70 | 9 new companions, including Angela Bishop with a relationship system and the restored Doc Jones. Beta, by GoatBoy11. |
 | `vock` | #176 | V.O.C.K. voice acting. Optional files: `vock:floats` (voiced floating text) and `vock:pipboy` (holodisk narration). |
 
 f2install downloads them through the **official Nexus Mods API** with your own personal API key. It never scrapes the website. One-time setup:
@@ -169,6 +170,7 @@ f2install install --profile wine-rp --gog-installer ~/Downloads/setup_fallout2_*
   ```
 
   It also uses files already in the cache (`~/Games/Fallout2/downloads/nexus__fallout2__<mod id>/<file id>/`), so a reinstall needs no `--files`. It recognises each file by the name Nexus gives downloads (display name + mod id), adds the mods it requires, backs up `mods/mods_order.txt`, and skips mods the profile already has. Without an API key the files can't be checked against Nexus, and it says so.
+- **Replaced settings files:** if a mod's `.ini` replaces an existing one (Companion Expansion ships its own `npcarmor.ini`, as its readme says), the original is kept in `backup/replaced-ini/`.
 - **Load order:** Talking Heads, THAT's `talking_heads_audio.dat`, the RPU patch and the V.O.C.K. files go in that order just ahead of `fo2tweaks.dat`, as the Talking Heads and patch readmes require.
 - **Verification:** every file is checked with Nexus's MD5 search, so an archive is used only if Nexus confirms it is exactly that mod file.
 - **Other commands:** `f2install nexus status` shows the account and setup, `f2install nexus files 176` lists a mod's files, and `f2install nexus logout` removes the key.

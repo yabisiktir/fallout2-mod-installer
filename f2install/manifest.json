@@ -138,6 +138,21 @@
       ]
     },
     {
+      "id": "companion-expansion",
+      "name": "Restoration Project - Companion Expansion",
+      "kind": "content",
+      "repo": "nexus:fallout2/70",
+      "requires": ["rpu"],
+      "source": {"type": "nexus", "game": "fallout2", "mod_id": 70,
+                 "files": [{"key": "main", "name": "^RPU - Companion Expansion$", "categories": ["MAIN"]}]},
+      "ce": "partial",
+      "profiles": ["ce-rp", "wine-rp"],
+      "notes": "9 new companions (6 Fallout 2 characters incl. Angela Bishop with a relationship system, Doc Jones restored, 3 originals), by GoatBoy11 (beta). Replaces mods/npcarmor.ini as its readme says. Animated portraits with Talking Heads (companion_heads in mods/x_rpu_companion_expansion.ini). Incompatible with other mods that add NPCs. Not in CE's compatibility list.",
+      "steps": [
+        {"op": "install_dats", "from": "main"}
+      ]
+    },
+    {
       "id": "inventory-filter",
       "name": "Inventory Filter",
       "kind": "qol",

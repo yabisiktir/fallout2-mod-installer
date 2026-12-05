@@ -121,7 +121,14 @@ def install_dats(archive: Path, game: Path, add_to_order: bool = True, before: s
         written = extract_archive(archive, Path(tmp), include=["*.dat", "*.ini"])
         for f in written:
             if f.is_file():
-                shutil.move(str(f), str(mods_dir / f.name))
+                target = mods_dir / f.name
+                if target.exists() and f.suffix.lower() == ".ini" and target.read_bytes() != f.read_bytes():
+                    keep = game / "backup" / "replaced-ini"
+                    keep.mkdir(parents=True, exist_ok=True)
+                    if not (keep / f.name).exists():  # keep the first (original) version
+                        shutil.copyfile(target, keep / f.name)
+                    info(f"replacing mods/{f.name} (previous copy kept in backup/replaced-ini/)")
+                shutil.move(str(f), str(target))
                 placed.append(f.name)
                 if f.suffix.lower() == ".dat":
                     names.append(f.name)

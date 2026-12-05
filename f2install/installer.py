@@ -118,7 +118,7 @@ def _pick(manifest: dict, profile: Profile, requested: list[str] | None, all_mod
             if not m.ok_for(profile.engine):
                 raise InstallError(f"{m.name} does not work with the {profile.id} profile: {m.notes}")
             if m.compat(profile.engine) == "partial":
-                warn(f"{m.name} only partly works here: {m.notes}")
+                warn(f"{m.name} may not fully work here (not confirmed for this engine): {m.notes}")
             if m not in chosen:
                 chosen.append(m)
         return chosen
@@ -131,7 +131,7 @@ def _pick(manifest: dict, profile: Profile, requested: list[str] | None, all_mod
             continue  # needs a Nexus account and can be large: only when asked for by name
         if all_mods:
             if partial:
-                warn(f"{m.name} only partly works here: {m.notes}")
+                warn(f"{m.name} may not fully work here (not confirmed for this engine): {m.notes}")
             chosen.append(m)
         elif interactive():
             tag = (" (partial support)" if partial else "") + (" [Nexus Mods]" if m.from_nexus else "")

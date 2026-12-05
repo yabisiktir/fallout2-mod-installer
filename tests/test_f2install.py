@@ -691,6 +691,21 @@ class AddModsTest(unittest.TestCase):
                 installer.add_mods(dest, ["talking-heads"], [])
             self.assertEqual((g / "mods" / "mods_order.txt").read_text().split(), ["rpu.dat", "talking_heads.dat", "fo2tweaks.dat"])
 
+    def test_replaced_ini_is_backed_up_once(self):
+        with tempfile.TemporaryDirectory() as t:
+            t = Path(t)
+            g = t / "game"
+            (g / "mods").mkdir(parents=True)
+            (g / "mods" / "npcarmor.ini").write_text("original")
+            for i, body in enumerate(["first mod", "second mod"]):
+                arc = t / f"m{i}.zip"
+                with zipfile.ZipFile(arc, "w") as zf:
+                    zf.writestr("mods/npcarmor.ini", body)
+                    zf.writestr(f"mods/m{i}.dat", "d")
+                mods.install_dats(arc, g, add_to_order=False)
+            self.assertEqual((g / "mods" / "npcarmor.ini").read_text(), "second mod")
+            self.assertEqual((g / "backup" / "replaced-ini" / "npcarmor.ini").read_text(), "original")
+
     def test_add_reports_missing_download(self):
         with tempfile.TemporaryDirectory() as t:
             dest = Path(t) / "wine-rp"
